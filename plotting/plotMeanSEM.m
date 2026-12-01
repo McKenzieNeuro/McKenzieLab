@@ -33,7 +33,7 @@ y_m(isnan(y_m)) = 0;
 
 p = plot(x,y_m,'color',col,'linewidth',2);
 hold on
-plotShadedError(x,y_m,z,col,.5)
+plotShadedError(x,y_m,z,col,.3)
 hold on
 
 

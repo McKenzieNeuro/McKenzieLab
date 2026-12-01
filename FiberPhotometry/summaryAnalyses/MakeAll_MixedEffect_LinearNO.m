@@ -44,6 +44,7 @@ neural =[];
 vel =[];
 acc = [];
 kp_Novel =[];
+kp_Linear =[];
 sesID = [];
 ts_trans =[];
 subjID =[];
@@ -184,6 +185,8 @@ for i = 1:length(dirs)
             
             %find epochs in home cage
             inNovel = cellfun(@any,regexp(data(:,1),'linear_track_NO'));
+            inLT    = cellfun(@any,regexp(data(:,1),'linear_track'));
+            inLT    =  inLT & ~inNovel;
             home = ~inNovel;
             
             
@@ -201,6 +204,10 @@ for i = 1:length(dirs)
             kp_Novelt = cellfun(@(a)  ts_video>a(1) & ts_video<a(2),num2cell(epochs(inNovel,:),2),'uni',0);
             kp_Novelt = cell2mat(kp_Novelt');
             kp_Novelt = any(kp_Novelt,2);
+
+            kp_Lineart = cellfun(@(a)  ts_video>a(1) & ts_video<a(2),num2cell(epochs(inLT,:),2),'uni',0);
+            kp_Lineart = cell2mat(kp_Lineart');
+            kp_Lineart = any(kp_Lineart,2);
             
             %get velocity
             velt = sessiondata.behavior.vel_cor;
@@ -241,6 +248,8 @@ for i = 1:length(dirs)
             error('here')
         end
             kp_Novel = [kp_Novel;kp_Novelt];
+            kp_Linear = [kp_Linear;kp_Lineart];
+
             time2rew = [time2rew;time2rewt];
              time2NO = [time2NO;time2NOt];
              timefromNO = [timefromNO;timefromNOt];
@@ -701,36 +710,6 @@ end
 
 %%
 
-
-
-PETH_obj=[];
-ts_obj=[];
-PETH_first=[];
-ts_first=[];
-
-clear ru con
-kp = kp_Novel==1;
-win_sec=30;
-
-nanMask = isnan(time2NO)';
-next_is_nan = [nanMask(2:end), false]; 
-nextNanidx = ~nanMask & next_is_nan;
-time2NOchg=time2NO;
-time2NOchg(nextNanidx)=0;
-
-
-clear ru con
-   
-
-    [PETH_first,ts_first]=addtoPETH(time2NOchg,ts_tot,neural,win_sec,sesID,PETH_first,ts_first,'first');
-    win_t = linspace(-win_sec,win_sec,20*win_sec);
-    plotMeanSEM(win_t,PETH_first,'r')
-    % hold on
-    % [PETH_obj,ts_obj]=addtoPETH(time2NOchg,ts_tot,neural,win_sec,sesID,PETH_obj,ts_obj,[]);
-    % plotMeanSEM(win_t,PETH_obj,'r')
-
-    xlabel({'Time (s) relative to' , 'Novel Object sampling'})
-    ylabel('Signal_N_E')
 
 %%
 firstsamples=ts_first(:,round(size(ts_first,2)/2))

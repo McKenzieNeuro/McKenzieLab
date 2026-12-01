@@ -1,6 +1,6 @@
  % topDirs{1} = 'R:\DGregg\NeuralData\PTP';
  % topDirs{2} = 'R:\DGregg\NeuralData\PCP';
-topDirs{1} = 'R:\ASommer\PilocarpineRecordings\PTP_5.1\2-18-2026(10.42)\RHS_260218_104404';
+topDirs{1} = 'R:\ASommer\PilocarpineRecordings\Baseline\16Nov2026\11-16-2026(13.10)\RHD_261116_131044';
 % topDirs{1} = 'R:\DGregg\NeuralData\PTP';
 fils = [];
 for i = 1:length(topDirs)
@@ -92,7 +92,7 @@ end
 
 %%
 
-subjID =  'PTP 5.1';
+subjID =  'PTP 8.0';
 
 kp = contains(fils,subjID);
 
@@ -101,15 +101,15 @@ fils1 = fils(kp);
 %%
 
 
-FeatureFileOutput = 'R:\Analysis\McKenzieLab\postIctalSD\Refactor\Features\features_pilo_20FEB26.mat';
+FeatureFileOutput = 'R:\ASommer\PilocarpineRecordings\Model_info\Features\features_pilo_12JUN26.mat';
 %FeatureFileOutput = 'E:\data\IHKA\features_trans.mat';
 load(FeatureFileOutput)
-ClassifierFileOutput =  'R:\Analysis\McKenzieLab\postIctalSD\Refactor\Models\model_pilo_bilateral_18FEB26.mat';
+ClassifierFileOutput =  'R:\ASommer\Matlab\Models\model_pilo_bilateral_08JUN26.mat';
 load(ClassifierFileOutput)
 %%
 
 % make LFP file
-
+featAll = [];
 for i = 1:length(fils1)
     clear sessiondata
     dirN = fileparts(fils1{i});
@@ -151,8 +151,9 @@ for i = 1:length(fils1)
                 v.sessiondata.xml.lfpSampleRate,'channels',v.sessiondata.channelID,'duration', ops.durFeat,'start',tim);
             
             
-            features = sm_GetDataFeature_rat(data,tim,ops);
-            
+            features = ops.features(data, [], ops); 
+            featAll = [featAll; features];
+
             dat1 = [dat1;features];
             
             if mod(tim,100)== 0
@@ -170,7 +171,7 @@ for i = 1:length(fils1)
         kp = diff(sz_ep,[],2)>10;
         sz_ep = sz_ep(kp,:);
         
-        save(fout,'estimateLabel','ops','ClassifierFileOutput','sz_ep')
+        save(fout,'estimateLabel','ops','ClassifierFileOutput','sz_ep','featAll')
    % end
 end
 

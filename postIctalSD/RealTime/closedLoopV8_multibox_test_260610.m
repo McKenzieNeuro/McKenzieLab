@@ -36,8 +36,8 @@ stimParam(1).name = 'Info';
 
 stimParam(1).config(1).subject = ''; % Subject in box 1
 stimParam(1).config(2).subject = ''; % Subject in box 2
-stimParam(1).config(3).subject = ''; % Subject in box 3
-stimParam(1).config(4).subject = 'PTP 6.1'; % Subject in box 4
+stimParam(1).config(3).subject = 'PTP 8.0'; % Subject in box 3
+stimParam(1).config(4).subject = 'PTP 8.2'; % Subject in box 4
 
 activeBox = ~cellfun(@isempty,{stimParam(1).config.subject});
 
@@ -434,14 +434,14 @@ activeChan(6,1:2,3) = [{'c-005'},{'CA1(L)-2mm'}];
 activeChan(7,1:2,3) = [{'c-006'},{'CA1(L)-1mm'}];
 activeChan(8,1:2,3) = [{'c-007'},{'M2(L)'}];
 
-activeChan(1,1:2,4) = [{'d-008'},{'M2(R)1'}];
-activeChan(2,1:2,4) = [{'d-009'},{'M2(R)2'}];
-activeChan(3,1:2,4) = [{'d-010'},{'CA1(R)-1mm'}];
-activeChan(4,1:2,4) = [{'d-011'},{'CA1(R)-2mm'}];
-activeChan(5,1:2,4) = [{'d-012'},{'M2(L)1'}];
-activeChan(6,1:2,4) = [{'d-013'},{'M2(L)2'}];
-activeChan(7,1:2,4) = [{'d-014'},{'CA1(L)-1mm'}];
-activeChan(8,1:2,4) = [{'d-015'},{'CA1(L)-2mm'}];
+activeChan(1,1:2,4) = [{'d-000'},{'M2(R)1'}];
+activeChan(2,1:2,4) = [{'d-001'},{'M2(R)2'}];
+activeChan(3,1:2,4) = [{'d-002'},{'CA1(R)-1mm'}];
+activeChan(4,1:2,4) = [{'d-003'},{'CA1(R)-2mm'}];
+activeChan(5,1:2,4) = [{'d-004'},{'M2(L)1'}];
+activeChan(6,1:2,4) = [{'d-005'},{'M2(L)2'}];
+activeChan(7,1:2,4) = [{'d-006'},{'CA1(L)-1mm'}];
+activeChan(8,1:2,4) = [{'d-007'},{'CA1(L)-2mm'}];
 
 
 %%

@@ -15,31 +15,26 @@
 %      ripple's population count, separately before and after the exposure. For the pair the
 %      drive excludes both neurons: s_i^{-jk}.
 %   2. coincidences y_ijk = x_ij x_ik; under conditional independence E[y] = mu_ij mu_ik.
-%   3. log E[y_ijk] = log(mu_ij mu_ik) + u_jk + c_jk [ delta |D_i| + 1(D_i > 0) A exp(-D_i/tau) ]
-%      c_jk  = pair partial correlation during exploration (100 ms bins, running/theta part,
-%              population count partialled out), z-scored across pairs
-%      u_jk  = pair fixed effect: all time-invariant pair structure, profiled out exactly
-%              (conditional likelihood of each pair's coincidences given its total)
-%      delta = symmetric drift of the alignment with c, the same on both sides
-%      A     = extra co-firing of exploration-correlated pairs just after the exposure,
-%              log(observed/expected) per SD of c;  tau = how long it lasts
-%      D_i   = h after the exposure ends (post), minus h before it starts (pre)
-%   tau is profiled on a log grid; at fixed tau the model is a small Newton problem. Sessions
-%   share tau within an arm and have their own A and delta, so the arm profile is the sum of the
-%   session curves, and the animal bootstrap resamples whole curves.
+%   3. log E[y_ijk] = log(mu_ij mu_ik) + u_jk + c^E_jk sum_b A_b 1(D_i in b) + c^H_jk sum_b A^H_b 1(D_i in b)
+%      c^E_jk = pair partial correlation during exploration (100 ms bins, running/theta part,
+%               population count partialled out), z-scored across pairs
+%      c^H_jk = the same from a duration-matched home-cage block outside the fit range (state control)
+%      u_jk   = pair fixed effect: all time-invariant pair structure, profiled out exactly
+%               (conditional likelihood of each pair's coincidences given its total)
+%      A_b    = extra co-firing of exploration-correlated pairs in post bin b (TS_BIN_H wide),
+%               log(observed/expected) per SD of c^E, relative to the pre-exposure ripples
+%      A^H_b  = the same for the home-cage template: if it matches A_b, the excess is state
+%               (post-exposure sleep), not experience
+%      D_i    = h after the exposure ends (post), minus h before it starts (pre)
+%   No decay function is assumed: the excess is estimated hour by hour, as the EV - REV time course.
 %
-% CONTROLS IN THE SAME RUN
-%   HC    c from a duration-matched home-cage block outside the fit range in place of the
-%         exploration: if it gives the same A, the effect is state (post-exposure sleep), not
-%         experience.
-%   joint both c in one model: A_E with the home-cage alignment held fixed.
-%   yield never-infused sessions refitted on random subsets of YIELD_SUB scored cells: the
-%         subset tau should fall inside the full-yield CI before the infused arms are believed.
+% EXCESS BY HOUR (R.ts)
+%   Sessions pooled within animal by information; mean +- SEM over animals; > 0 by sign flip over
+%   animals (never-infused: over sessions, three mice); arms compared per bin by LME on sessions.
 %
-% LAST TIME WITH EVIDENCE (tau-free)
-%   tau is not recoverable at infused yields, so a second fit replaces A exp(-D/tau) by one free
-%   excess per post bin (LAST_BIN_H wide), relative to the pre-exposure ripples:
-%        ... + c_jk [ delta |D_i| + sum_b A_b 1(D_i in bin b) ]
+% LAST TIME WITH EVIDENCE (R.last, greedy scan)
+%   The same model with LAST_BIN_H bins (home-cage template as a single post term):
+%        ... + c_jk [ delta |D_i| + sum_b A_b 1(D_i in b) ]
 %   once with delta = 0 ('nodrift', primary) and once with delta free ('drift', identified from
 %   the pre side only, so it is extrapolated across the post window). Per animal, bins are pooled
 %   by their information. A GREEDY scan then trades resolution for sensitivity: starting at the
@@ -50,6 +45,11 @@
 %   over every window [a, e], and its null comes from flipping each unit's sign jointly for all
 %   bins >= a (bins before a untouched). The latest a with calibrated p < 0.05 is the last time
 %   from which the pairwise signature can be shown to persist (H0: no excess from a onward).
+%
+% WITHIN SESSION (R.did): A(ConB1) - A(ConA1) in the first hourly bin, ASV vs SAL.
+%
+% (2026-11-07: the exponential A exp(-D/tau) fit, its tau profile, the yield-check subsets and the
+%  tau comparisons were removed; the previous version is pairCoincidenceGLM_tau.m.)
 %
 % LIMITS, as in driftInclusionASV: ConA1 POST ends at the infusion in infused sessions; ConB1
 % PRE is home cage after ConA1 (and drug-free while POST is drugged in ASV). Model SEs are not
@@ -87,19 +87,13 @@ O.minUnits   = 5;            % scored units (10 pairs)
 O.minRipSide = 50;           % ripples on each side
 O.maxPairs   = 1500;         % random cap on pairs (full-yield controls), fixed seed
 O.nremOnly   = false;        % fit ripples restricted to NREM where a SleepState file exists
-O.tauGrid    = exp(linspace(log(0.25), log(48), 40));   % h. Below ~0.25 h the decay term touches
-                             % only the first few ripples and A becomes unconstrained; in simulation
-                             % a null session then maximises at the floor, so the floor is not a result
-O.tauRef     = 1;            % h, a fixed tau at which A is also tested (model-light amplitude)
 O.hcCtrl     = true;
+O.tsBinH     = 1;            % h, post bins of the excess time course (as the EV - REV time course)
+O.tsMinRip   = 20;           % post ripples a session needs in a bin for that bin's A_b
 O.lastBinH   = 0.25;         % h, post bins for the tau-free scan
 LAST_ALPHA   = 0.05;         % per-window threshold inside the greedy scan (recalibrated afterwards)
 LAST_MIN_UNITS = 5;          % units (animals; sessions for never-infused) a window needs
 N_FLIP_MAX   = 4096;         % exact flips up to 12 units, else this many random
-YIELD_SUB    = [9 20];       % scored cells per draw for the never-infused yield check
-N_YIELD_DRAW = 10;
-N_BOOT       = 2000;
-EQ_RATIO     = 2;            % TOST bound for tau_ASV / tau_SAL
 SAVE_OUT     = true;
 
 rng(1);
@@ -157,34 +151,16 @@ for i = 1:size(CONTROLS, 1)
         f.Group = 'Control'; f.Animal = mouse; f.Session = sn; f.Context = IV(w).name; f.CellSet = 'all';
         F{end+1} = local_pack(f); %#ok<AGROW>
         fprintf('%-30s Ctrl %s: %d units, %d pairs, %d/%d ripples pre/post\n', sn, IV(w).name, f.nUnits, f.nPairs, f.nRipPre, f.nRipPost);
-        % yield check: the same exposure on random subsets of the scored cells, curves averaged
-        for ny = YIELD_SUB
-            if f.nUnits <= ny, continue; end
-            acc = [];
-            for d = 1:N_YIELD_DRAW
-                sub = sort(randperm(f.nUnits, ny));
-                fy = local_fitExposure(S, fld, RP, IV(w), allCtx, HC, NaN, setfield(O, 'hcCtrl', false), f.unitIdx(sub)); %#ok<SFLD>
-                if isempty(fy), continue; end
-                if isempty(acc), acc = fy; acc.nDraw = 1;
-                else
-                    acc.E.L = acc.E.L + fy.E.L; acc.E.th = acc.E.th + fy.E.th; acc.nDraw = acc.nDraw + 1;
-                end
-            end
-            if isempty(acc), continue; end
-            acc.E.L = acc.E.L / acc.nDraw; acc.E.th = acc.E.th / acc.nDraw;
-            acc.Group = sprintf('Ctrl%d', ny); acc.Animal = mouse; acc.Session = sn; acc.Context = IV(w).name;
-            acc.CellSet = sprintf('%d cells x %d draws', ny, acc.nDraw);
-            F{end+1} = local_pack(acc); %#ok<AGROW>
-        end
     end
 end
 if isempty(F), error('pcg:none', 'no exposure could be fitted'); end
 F = [F{:}];
 
 %% ---- report ----------------------------------------------------------------------------------
-R = local_report(F, O, N_BOOT, EQ_RATIO, YIELD_SUB);
+R = struct();
+R.ts = local_timeSeries(F, O);
 R.last = local_lastTime(F, O, LAST_ALPHA, LAST_MIN_UNITS, N_FLIP_MAX);
-R.did = local_did(F, O, R);
+R.did = local_did(F);
 if ~isempty(led)
     fprintf('\nnot fitted:\n');
     for q = 1:size(led, 1), fprintf('   %-30s %-8s %s\n', led{q,:}); end
@@ -263,27 +239,45 @@ absD = abs(D);
 f = struct('nUnits', numel(U), 'nPairs', size(Y, 2), 'nRipPre', sum(~post), 'nRipPost', sum(post), ...
     'unitIdx', U, 'tmplSrc', src, 'postRange', [min(D(post)) max(D(post))], 'preRange', [min(-D(~post)) max(-D(~post))], ...
     'nCoinc', sum(Y(:)));
-f.E = local_profile(Y, Oo, cEp, [], absD, post, D, O.tauGrid);
-f.H = []; f.J = []; f.rEH = NaN;
+f.rEH = NaN; cHuse = [];
 if ~isempty(cH)
     cHp = cH(sub2ind(size(cH), P(:,1), P(:,2))); cHp = cHp(kp);
     okH = isfinite(cHp);
     if sum(okH) >= 3
         cHp(~okH) = 0;
         cHp = (cHp - mean(cHp(okH))) / max(std(cHp(okH)), eps); cHp(~okH) = 0;
-        f.H = local_profile(Y, Oo, cHp, [], absD, post, D, O.tauGrid);
-        f.J = local_profile(Y, Oo, cEp, cHp, absD, post, D, O.tauGrid);
-        f.rEH = corr(cEp, cHp);
+        cHuse = cHp; f.rEH = corr(cEp, cHp);
     end
 end
-% ---- tau-free: one excess per post bin, with and without the drift term
+% ---- excess by hour: exploration and home-cage templates, each binned (no drift term)
+eT = 0:O.tsBinH:O.winH;
+f.tsEdges = eT;
+[f.tsA, f.tsI, f.tsAH, f.tsIH] = local_binned(Y, Oo, cEp, cHuse, post, D, eT, O.tsMinRip);
+% ---- greedy-scan input: one excess per LAST_BIN_H bin, with and without the drift term
 eb = 0:O.lastBinH:O.winH;
-f.pwEdges = eb; f.pwA0 = []; f.pwI0 = []; f.pwA1 = []; f.pwI1 = [];
-if isempty(unitSel)                          % not for the yield-check subsets
-    cHuse = []; if ~isempty(f.J), cHuse = cHp; end
-    [f.pwA0, f.pwI0] = local_piecewise(Y, Oo, cEp, cHuse, absD, post, D, eb, false);
-    [f.pwA1, f.pwI1] = local_piecewise(Y, Oo, cEp, cHuse, absD, post, D, eb, true);
+f.pwEdges = eb;
+[f.pwA0, f.pwI0] = local_piecewise(Y, Oo, cEp, cHuse, absD, post, D, eb, false);
+[f.pwA1, f.pwI1] = local_piecewise(Y, Oo, cEp, cHuse, absD, post, D, eb, true);
 end
+
+
+function [A, I, AH, IH] = local_binned(Y, Oo, c1, c2, post, D, eb, minRip)
+% c^E_jk sum_b A_b 1(D in b) [+ c^H_jk sum_b A^H_b 1(D in b)]: each post bin against the pre ripples
+% (the reference level, absorbed by u_jk). A bin needs minRip post ripples and a coincidence.
+% I, IH = model information, used only as pooling weights, never for inference.
+nb = numel(eb) - 1; A = nan(1, nb); I = zeros(1, nb); AH = A; IH = I;
+bi = discretize(D, eb); bi(~post) = NaN;
+Gb = zeros(numel(D), nb);
+for b = 1:nb, Gb(:, b) = double(bi == b); end
+has = sum(Gb, 1) >= minRip & (sum(Gb' * Y, 2)' > 0);
+if ~any(has), return; end
+nh = sum(has);
+G = Gb(:, has); Cp = repmat(c1, 1, nh);
+if ~isempty(c2), G = [G, Gb(:, has)]; Cp = [Cp, repmat(c2, 1, nh)]; end
+[th, ~, H] = local_condFit(Y, Oo, Cp, G, zeros(size(G, 2), 1));
+iv = max(-diag(H)', 0);
+A(has) = th(1:nh)'; I(has) = iv(1:nh);
+if ~isempty(c2), AH(has) = th(nh + (1:nh))'; IH(has) = iv(nh + (1:nh)); end
 end
 
 
@@ -308,29 +302,12 @@ end
 function p = local_pack(f)
 % one fixed field set, so exposures, subsets and arms concatenate into one struct array
 fn = {'Group','Animal','Session','Context','CellSet','nUnits','nPairs','nRipPre','nRipPost', ...
-      'postRange','preRange','nCoinc','tmplSrc','unitIdx','E','H','J','rEH', ...
+      'postRange','preRange','nCoinc','tmplSrc','unitIdx','rEH','tsEdges','tsA','tsI','tsAH','tsIH', ...
       'pwA0','pwI0','pwA1','pwI1','pwEdges'};
 p = struct();
 for q = 1:numel(fn)
     if isfield(f, fn{q}), p.(fn{q}) = f.(fn{q}); else, p.(fn{q}) = []; end
 end
-end
-
-
-function C = local_profile(Y, Oo, c1, c2, absD, post, D, grid)
-% profile over tau; returns L (concentrated log-lik) and th (grid x M): [delta A] or
-% [delta_E A_E delta_H A_H] for the joint model
-if isempty(c2), Cp = [c1 c1]; else, Cp = [c1 c1 c2 c2]; end
-M = size(Cp, 2);
-L = nan(numel(grid), 1); th = nan(numel(grid), M);
-t0 = zeros(M, 1);
-for q = numel(grid):-1:1                       % from long tau down, warm-starting
-    fdec = double(post) .* exp(-max(D, 0) / grid(q));
-    if isempty(c2), G = [absD fdec]; else, G = [absD fdec absD fdec]; end
-    [t0, L(q)] = local_condFit(Y, Oo, Cp, G, t0);
-    th(q, :) = t0';
-end
-C = struct('L', L, 'th', th, 'M', M);
 end
 
 
@@ -508,194 +485,107 @@ end
 
 
 %% =============================================================================================
-%  report
+%  excess by hour
 %% =============================================================================================
-function R = local_report(F, O, nBoot, eqRatio, yieldSub)
-R = struct();
-grid = O.tauGrid(:); gMax = grid(end); gMin = grid(1);
-[~, iRef] = min(abs(log(grid) - log(O.tauRef)));
-fprintf('\n================ PAIR COINCIDENCE GLM: PERSISTENCE OF EXPLORATION COVARIANCE ================\n');
-fprintf('log E[x_j x_k] = log(mu_j mu_k) + u_jk + c_jk [delta |D| + 1(D>0) A exp(-D/tau)]\n');
-fprintf('A: log(observed/expected) coincidences per SD of exploration pair correlation, just after the\n');
-fprintf('exposure, beyond each pair''s own baseline (u) and symmetric drift (delta). tau shared within an\n');
-fprintf('arm; CI by animal bootstrap of the summed profile curves; A tested by sign-flip over animals.\n');
-fprintf('Never-infused animals are the three mice; session-level p is printed beside them.\n');
-groups = [{'Control'}, arrayfun(@(n) sprintf('Ctrl%d', n), yieldSub, 'UniformOutput', false), {'SAL', 'ASV'}];
-groups = groups(ismember(groups, {F.Group}));
-models = {'E', 'exploration c'; 'H', 'home-cage c (state control)'; 'J', 'joint: exploration A with home-cage c in the model'};
-for c = {'ConA1', 'ConB1'}
+function out = local_timeSeries(F, O)
+% excess by hour after each exposure, per arm: mean +- SEM over animals, > 0 by sign flip over animals
+% (never-infused: over sessions, since three mice floor the animal-level p at 0.25); arms per bin by
+% LME y ~ Group + (1|Animal) on session values
+out = struct();
+fprintf('\n================ PAIR COINCIDENCE GLM: EXCESS BY HOUR AFTER THE EXPOSURE ================\n');
+fprintf('log E[x_j x_k] = log(mu_j mu_k) + u_jk + c^E_jk sum_b A_b 1(D in b) + c^H_jk sum_b A^H_b 1(D in b)\n');
+fprintf('A_b: log(observed/expected) coincidences per SD of the exploration pair correlation in post bin b\n');
+fprintf('(%g h), against the pre-exposure ripples. A^H_b: the same for the home-cage template (state control).\n', O.tsBinH);
+fprintf('Sessions pooled within animal by information; mean +- SEM over animals; p = > 0, sign flip over\n');
+fprintf('animals (never-infused: over sessions). Bins need %d post ripples per session and 2 animals to be shown.\n', O.tsMinRip);
+for c = {'ConB1', 'ConA1'}
     fprintf('\n==================== %s template ====================\n', c{1});
-    for g = groups
-        k = strcmp({F.Group}, g{1}) & strcmp({F.Context}, c{1});
+    for g = {'Control', 'SAL', 'ASV'}
+        k = strcmp({F.Group}, g{1}) & strcmp({F.Context}, c{1}) & arrayfun(@(x) ~isempty(x.tsA), F);
         if ~any(k), continue; end
-        Fg = F(k);
-        fprintf('\n  %-8s %d sessions, %d animals | units %s | pairs %s | ripples pre %s, post %s\n', g{1}, numel(Fg), ...
-            numel(unique({Fg.Animal})), local_med([Fg.nUnits]), local_med([Fg.nPairs]), local_med([Fg.nRipPre]), local_med([Fg.nRipPost]));
-        pr = vertcat(Fg.postRange); pe = vertcat(Fg.preRange);
-        fprintf('           lag covered: post %.2f-%.2f h, pre %.2f-%.2f h (medians of each session''s extent)\n', ...
-            median(pr(:,1)), median(pr(:,2)), median(pe(:,1)), median(pe(:,2)));
-        for mm = 1:size(models, 1)
-            md = models{mm, 1};
-            okm = arrayfun(@(x) isstruct(x.(md)) && ~isempty(x.(md)), Fg);
-            if ~any(okm), continue; end
-            Fm = Fg(okm);
-            out = local_armFit(Fm, md, grid, nBoot, iRef);
-            fprintf('    [%s] %s  (%d sessions)\n', md, models{mm, 2}, numel(Fm));
-            local_printArm(out, gMin, gMax, O.tauRef, numel(unique({Fm.Animal})) < 5);
-            R.(g{1}).(c{1}).(md) = out;
-        end
-        if isfield(Fg, 'rEH')
-            r = [Fg.rEH]; r = r(isfinite(r));
-            if ~isempty(r), fprintf('    corr(exploration c, home-cage c) across pairs: median %.2f\n', median(r)); end
-        end
-    end
-    % ---- ASV vs SAL on the exploration model ----
-    kS = strcmp({F.Group}, 'SAL') & strcmp({F.Context}, c{1});
-    kA = strcmp({F.Group}, 'ASV') & strcmp({F.Context}, c{1});
-    if any(kS) && any(kA)
-        fprintf('\n  ASV vs SAL (%s, exploration model)\n', c{1});
-        local_compareArms(F(kS), F(kA), grid, nBoot, eqRatio, iRef);
-        if isfield(R, 'Control') && isfield(R.Control, c{1})
-            mdC = 'E'; if isfield(R.Control.(c{1}), 'J'), mdC = 'J'; end
-            tauC = R.Control.(c{1}).(mdC).tau; [~, iC] = min(abs(log(grid) - log(tauC)));
-            fprintf('     at the never-infused tau (%s model, %.2f h):\n', mdC, grid(iC));
-            for gg = {'SAL', 'ASV'}
-                for md = {'E', 'J'}
-                    kk = strcmp({F.Group}, gg{1}) & strcmp({F.Context}, c{1}) & ...
-                        arrayfun(@(x) isstruct(x.(md{1})) && ~isempty(x.(md{1})), F);
-                    if ~any(kk), continue; end
-                    Fm = F(kk); [~, ~, ai] = unique({Fm.Animal});
-                    a = local_byAnimal(arrayfun(@(x) x.(md{1}).th(iC, 2), Fm(:)), ai);
-                    fprintf('        %-3s [%s] A = %+.4f +- %.4f (animals p = %.3f, n = %d)\n', gg{1}, md{1}, ...
-                        mean(a), local_sem(a), local_signflip(a), numel(a));
-                end
+        Fg = F(k); eb = Fg(1).tsEdges; nb = numel(eb) - 1;
+        ses = {Fg.Session}'; ani = {Fg.Animal}';
+        As = vertcat(Fg.tsA); Is = vertcat(Fg.tsI); AHs = vertcat(Fg.tsAH); IHs = vertcat(Fg.tsIH);
+        [ua, ~, ai] = unique(ani);
+        Aa = local_pool(As, Is, ai); AHa = local_pool(AHs, IHs, ai);
+        isC = strcmp(g{1}, 'Control');
+        pr = vertcat(Fg.postRange);
+        fprintf('\n  %-8s %d sessions, %d animals | units %s | pairs %s | post lag covered to %.2f h (median)\n', g{1}, ...
+            numel(Fg), numel(ua), local_med([Fg.nUnits]), local_med([Fg.nPairs]), median(pr(:, 2)));
+        S = struct('edges', eb, 'sessions', {ses}, 'sesAnimal', {ani}, 'animals', {ua}, ...
+            'As', As, 'Is', Is, 'AHs', AHs, 'IHs', IHs, 'Aa', Aa, 'AHa', AHa, 'testUnit', local_ifc(isC, 'session', 'animal'));
+        for v = {'', 'H'}
+            Xa = local_ifc(isempty(v{1}), Aa, AHa); Xs = local_ifc(isempty(v{1}), As, AHs);
+            Xt = local_ifc(isC, Xs, Xa);
+            mu = nan(1, nb); se = mu; p = mu; na = zeros(1, nb); ns = na;
+            for b = 1:nb
+                xa = Xa(isfinite(Xa(:, b)), b); na(b) = numel(xa); ns(b) = sum(isfinite(Xs(:, b)));
+                if na(b) < 1, continue; end
+                mu(b) = mean(xa); se(b) = local_sem(xa); p(b) = local_signflip(Xt(isfinite(Xt(:, b)), b));
             end
+            fprintf('    %-10s', local_ifc(isempty(v{1}), 'A_b', 'A^H_b'));
+            for b = 1:nb
+                if na(b) == 0, continue; end
+                fprintf(' | %g-%g h %+.4f +- %.4f (%d/%d) p = %.3f', eb(b), eb(b+1), mu(b), se(b), na(b), ns(b), p(b));
+            end
+            fprintf('\n');
+            S.(['mu' v{1}]) = mu; S.(['se' v{1}]) = se; S.(['p' v{1}]) = p; S.(['nA' v{1}]) = na; S.(['nS' v{1}]) = ns;
         end
+        out.(c{1}).(g{1}) = S;
     end
-end
-fprintf('\n  Yield check: Ctrl9 / Ctrl20 tau should sit inside the Control CI. If it does not, the infused\n');
-fprintf('  arms (median ~20 scored cells) cannot be timed with this model either.\n');
-end
-
-
-function out = local_armFit(Fm, md, grid, nBoot, iRef)
-% summed profile, bootstrap over animals; A and delta at the arm tau and at the reference tau
-Lm = cell2mat(arrayfun(@(x) x.(md).L(:)', Fm(:), 'UniformOutput', false));     % sessions x grid
-an = {Fm.Animal}; ua = unique(an);
-[~, ai] = ismember(an, ua);
-Lsum = sum(Lm, 1, 'omitnan');
-[~, qh] = max(Lsum); tau = grid(qh);
-tB = nan(nBoot, 1);
-for b = 1:nBoot
-    pick = randi(numel(ua), numel(ua), 1);
-    w = accumarray(pick, 1, [numel(ua) 1]);
-    Lb = sum(Lm .* w(ai(:)), 1, 'omitnan');
-    [~, q] = max(Lb); tB(b) = grid(q);
-end
-iA = 2;                                         % [delta A ...]
-thH = cell2mat(arrayfun(@(x) x.(md).th(qh, :), Fm(:), 'UniformOutput', false));
-thR = cell2mat(arrayfun(@(x) x.(md).th(iRef, :), Fm(:), 'UniformOutput', false));
-out = struct('tau', tau, 'tauBoot', tB, 'Lsum', Lsum, ...
-    'A', local_byAnimal(thH(:, iA), ai), 'delta', local_byAnimal(thH(:, 1), ai), ...
-    'Aref', local_byAnimal(thR(:, iA), ai), 'Ases', thH(:, iA), 'ArefSes', thR(:, iA), ...
-    'animals', {ua}, 'ai', ai, 'sessions', {{Fm.Session}});
-if size(thH, 2) >= 4
-    out.AH = local_byAnimal(thH(:, 4), ai); out.AHref = local_byAnimal(thR(:, 4), ai);
-end
-end
-
-
-function x = local_byAnimal(v, ai)
-x = accumarray(ai(:), v(:), [], @(z) mean(z, 'omitnan'));
-end
-
-
-function local_printArm(o, gMin, gMax, tauRef, sesLevel)
-ci = prctile(o.tauBoot, [2.5 97.5]);
-fC = mean(o.tauBoot >= gMax * 0.999); fF = mean(o.tauBoot <= gMin * 1.001);
-pA = local_signflip(o.A); pAs = local_signflip(o.Ases);
-fprintf('        tau = %.2f h [95%% CI %.2f-%.2f], half-life %.2f h | draws at ceiling %.0f%%, floor %.0f%%\n', ...
-    o.tau, ci(1), ci(2), o.tau * log(2), 100 * fC, 100 * fF);
-fprintf('        A(tau)   = %+.4f +- %.4f  (animals p = %.3f, n = %d; sessions p = %.3f)\n', ...
-    mean(o.A), local_sem(o.A), pA, numel(o.A), pAs);
-fprintf('        A(%g h)  = %+.4f +- %.4f  (animals p = %.3f; sessions p = %.3f)\n', tauRef, ...
-    mean(o.Aref), local_sem(o.Aref), local_signflip(o.Aref), local_signflip(o.ArefSes));
-fprintf('        delta    = %+.4f +- %.4f per h (animals p = %.3f)\n', mean(o.delta), local_sem(o.delta), local_signflip(o.delta));
-if isfield(o, 'AH')
-    fprintf('        home-cage A in the same model: %+.4f +- %.4f (animals p = %.3f)\n', mean(o.AH), local_sem(o.AH), local_signflip(o.AH));
-end
-pUse = pA; if sesLevel, pUse = pAs; end
-if ~(mean(o.A) > 0 && pUse < 0.05)
-    fprintf('        -> A not reliably > 0: nothing to time\n');
-elseif fF > 0.025
-    fprintf('        -> tau not bounded below: decays faster than the nearest ripples resolve\n');
-elseif fC > 0.025
-    fprintf('        -> tau not bounded above: no decay detected within the lags covered\n');
-else
-    fprintf('        -> timeable\n');
-end
-end
-
-
-function local_compareArms(FS, FA, grid, nBoot, eqRatio, iRef)
-% common tau over both arms, then paired A; tau ratio when both arms are timeable
-oS = local_armFit(FS, 'E', grid, nBoot, iRef); oA = local_armFit(FA, 'E', grid, nBoot, iRef);
-Lc = oS.Lsum + oA.Lsum; [~, qc] = max(Lc);
-aS = arrayfun(@(x) x.E.th(qc, 2), FS(:)); aA = arrayfun(@(x) x.E.th(qc, 2), FA(:));
-mS = local_byAnimal(aS, oS.ai); mA = local_byAnimal(aA, oA.ai);
-[an, ia, ib] = intersect(oA.animals, oS.animals);
-fprintf('     common tau %.2f h: A ASV %+.4f, SAL %+.4f (animal means)\n', grid(qc), mean(mA), mean(mS));
-if numel(an) >= 2
-    d = mA(ia) - mS(ib);
-    fprintf('     paired A, ASV - SAL = %+.4f +- %.4f, p = %.3f (%d animals)\n', mean(d), local_sem(d), local_signflip(d), numel(an));
-    dr = local_byAnimal(oA.ArefSes, oA.ai); sr = local_byAnimal(oS.ArefSes, oS.ai);
-    d2 = dr(ia) - sr(ib);
-    fprintf('     paired A at the reference tau, ASV - SAL = %+.4f +- %.4f, p = %.3f\n', mean(d2), local_sem(d2), local_signflip(d2));
-end
-if exist('fitlme', 'file') == 2
-    try
-        T = table([aS; aA], categorical([repmat({'SAL'}, numel(aS), 1); repmat({'ASV'}, numel(aA), 1)], {'SAL','ASV'}), ...
-            [{FS.Animal}'; {FA.Animal}'], 'VariableNames', {'A','Group','Animal'});
-        lme = fitlme(T, 'A ~ Group + (1|Animal)');
-        [b, nm, st] = fixedEffects(lme, 'DFMethod', 'satterthwaite');
-        k = strcmp(nm.Name, 'Group_ASV');
-        fprintf('     LME A ~ Group + (1|Animal): ASV - SAL = %+.4f, p = %.3f (%d sessions)\n', b(k), st.pValue(k), height(T));
-    catch err
-        fprintf('     LME not fitted (%s)\n', err.message);
+    % ---- between arms, per bin: LME on sessions
+    PR = {'SAL', 'ASV'; 'ASV', 'Control'; 'SAL', 'Control'};
+    if ~isfield(out, c{1}), continue; end
+    fprintf('\n  between arms, A_b per bin: LME y ~ Group + (1|Animal) on sessions (uncorrected)\n');
+    cmp = struct();
+    for q = 1:size(PR, 1)
+        if ~isfield(out.(c{1}), PR{q,1}) || ~isfield(out.(c{1}), PR{q,2}), continue; end
+        S1 = out.(c{1}).(PR{q,1}); S2 = out.(c{1}).(PR{q,2}); nb = size(S1.As, 2);
+        d = nan(1, nb); pd = d;
+        for b = 1:nb
+            y = [S1.As(:, b); S2.As(:, b)];
+            grp = [repmat(PR(q,1), size(S1.As, 1), 1); repmat(PR(q,2), size(S2.As, 1), 1)];
+            an = [S1.sesAnimal; S2.sesAnimal]; ok = isfinite(y);
+            if numel(unique(grp(ok))) < 2 || sum(ok) < 4, continue; end
+            [d(b), pd(b)] = local_lme(y(ok), grp(ok), an(ok), PR(q, :));
+        end
+        fprintf('    %-7s - %-7s', PR{q,2}, PR{q,1});
+        for b = find(isfinite(d)), fprintf(' | %g-%g h %+.4f p = %.3f', S1.edges(b), S1.edges(b+1), d(b), pd(b)); end
+        fprintf('\n');
+        cmp.(sprintf('%s_%s', PR{q,2}, PR{q,1})) = struct('d', d, 'p', pd);
     end
-end
-okS = local_timeable(oS, grid); okA = local_timeable(oA, grid);
-if okS && okA
-    an2 = union(oS.animals, oA.animals); r = nan(nBoot, 1);
-    LmS = cell2mat(arrayfun(@(x) x.E.L(:)', FS(:), 'UniformOutput', false));
-    LmA = cell2mat(arrayfun(@(x) x.E.L(:)', FA(:), 'UniformOutput', false));
-    [~, aS2] = ismember({FS.Animal}, an2); [~, aA2] = ismember({FA.Animal}, an2);
-    for b = 1:nBoot
-        w = accumarray(randi(numel(an2), numel(an2), 1), 1, [numel(an2) 1]);
-        [~, q1] = max(sum(LmS .* w(aS2(:)), 1, 'omitnan')); [~, q2] = max(sum(LmA .* w(aA2(:)), 1, 'omitnan'));
-        r(b) = grid(q2) / grid(q1);
-    end
-    ci95 = prctile(r, [2.5 97.5]); ci90 = prctile(r, [5 95]);
-    fprintf('     tau ASV / SAL = %.2f [95%% CI %.2f-%.2f; 90%% CI %.2f-%.2f]\n', oA.tau / oS.tau, ci95(1), ci95(2), ci90(1), ci90(2));
-    if ci90(1) >= 1 / eqRatio && ci90(2) <= eqRatio
-        fprintf('     equivalent within a factor of %g (TOST, alpha 0.05)\n', eqRatio);
-    else
-        fprintf('     NOT shown equivalent within a factor of %g\n', eqRatio);
-    end
-else
-    fprintf('     tau ratio not estimable: %s\n', strjoin([local_ifc(~okS, {'SAL'}), local_ifc(~okA, {'ASV'})], ' and '));
+    out.(c{1}).cmp = cmp;
 end
 end
 
 
-function ok = local_timeable(o, grid)
-fC = mean(o.tauBoot >= grid(end) * 0.999); fF = mean(o.tauBoot <= grid(1) * 1.001);
-ok = mean(o.A) > 0 && local_signflip(o.A) < 0.05 && fC <= 0.025 && fF <= 0.025;
+function Au = local_pool(A, I, ui)
+% information-weighted mean of the session values within each unit (animal)
+nU = max(ui); Au = nan(nU, size(A, 2));
+for q = 1:nU
+    r = ui == q; a = A(r, :); w = I(r, :); w(~isfinite(a)) = 0; a(~isfinite(a)) = 0;
+    sw = sum(w, 1); Au(q, :) = sum(a .* w, 1) ./ max(sw, eps); Au(q, sw == 0) = NaN;
+end
 end
 
 
-function c = local_ifc(t, v)
-if t, c = v; else, c = {}; end
+function [b, p] = local_lme(y, grp, an, lv)
+% y ~ Group + (1|Animal); b = lv{2} - lv{1}
+b = NaN; p = NaN;
+if exist('fitlme', 'file') ~= 2, return; end
+try
+    T = table(y(:), categorical(grp(:), lv), categorical(an(:)), 'VariableNames', {'y', 'Group', 'Animal'});
+    lme = fitlme(T, 'y ~ Group + (1|Animal)');
+    [bb, nm, st] = fixedEffects(lme, 'DFMethod', 'satterthwaite');
+    k = strcmp(nm.Name, ['Group_' lv{2}]);
+    b = bb(k); p = st.pValue(k);
+catch
+end
+end
+
+
+function x = local_ifc(t, a, b)
+if t, x = a; else, x = b; end
 end
 
 
@@ -724,11 +614,11 @@ end
 
 
 %% =============================================================================================
-%  tau-free: last time with evidence
+%  last time with evidence (greedy scan)
 %% =============================================================================================
 function out = local_lastTime(F, O, alpha, minU, nFlipMax)
 out = struct();
-fprintf('\n================ LAST TIME WITH EVIDENCE (tau-free greedy scan) ================\n');
+fprintf('\n================ LAST TIME WITH EVIDENCE (greedy scan) ================\n');
 fprintf('Per-bin excess A_b (%.2f h bins) pooled within animal by information. A window grows from\n', O.lastBinH);
 fprintf('the first undecided bin until its animal-level excess is > 0 at sign-flip p < %.2f, then closes.\n', alpha);
 fprintf('p_cal: max t over all windows starting at that window''s start, against the same maximum with\n');
@@ -840,59 +730,38 @@ end
 end
 
 
-function out = local_did(F, O, R)
-% within session: A(ConB1) - A(ConA1), ASV vs SAL, at the 1-h reference tau and at the
-% never-infused tau; the drug-minus-day contrast
-out = struct();
-grid = O.tauGrid(:);
-fprintf('\n================ WITHIN-SESSION CONTRAST: A(ConB1) - A(ConA1), ASV vs SAL ================\n');
+function out = local_did(F)
+% within session: A(ConB1) - A(ConA1) in the first hourly bin, ASV vs SAL; the drug-minus-day contrast
+fprintf('\n================ WITHIN-SESSION CONTRAST: A(ConB1) - A(ConA1), first hour, ASV vs SAL ================\n');
 fprintf('ConA1 is before the infusion in both arms, so this removes session-order and day effects.\n');
-taus = O.tauRef; lbl = {sprintf('%g h reference', O.tauRef)};
-if isfield(R, 'Control') && isfield(R.Control, 'ConB1') && isfield(R.Control.ConB1, 'J')
-    taus(end+1) = R.Control.ConB1.J.tau; lbl{end+1} = 'never-infused ConB1 tau';
-end
-for md = {'E', 'J'}
-    for q = 1:numel(taus)
-        [~, it] = min(abs(log(grid) - log(taus(q))));
-        rows = {};
-        for g = {'SAL', 'ASV'}
-            ses = unique({F(strcmp({F.Group}, g{1})).Session});
-            for s = 1:numel(ses)
-                a = F(strcmp({F.Session}, ses{s}) & strcmp({F.Context}, 'ConA1') & strcmp({F.Group}, g{1}));
-                b = F(strcmp({F.Session}, ses{s}) & strcmp({F.Context}, 'ConB1') & strcmp({F.Group}, g{1}));
-                if isempty(a) || isempty(b) || isempty(a(1).(md{1})) || isempty(b(1).(md{1})), continue; end
-                rows(end+1, :) = {g{1}, b(1).Animal, ses{s}, b(1).(md{1}).th(it, 2) - a(1).(md{1}).th(it, 2)}; %#ok<AGROW>
-            end
-        end
-        if isempty(rows), continue; end
-        T = cell2table(rows, 'VariableNames', {'Group','Animal','Session','d'});
-        fprintf('\n  [%s] tau = %.2f h (%s)\n', md{1}, grid(it), lbl{q});
-        mS = []; mA = []; aS = {}; aA = {};
-        for g = {'SAL', 'ASV'}
-            k = strcmp(T.Group, g{1}); [ua, ~, ai] = unique(T.Animal(k));
-            m = accumarray(ai, T.d(k), [], @mean);
-            fprintf('     %-3s B1 - A1 = %+.4f +- %.4f (animals p = %.3f, n = %d)\n', g{1}, mean(m), local_sem(m), local_signflip(m), numel(m));
-            if strcmp(g{1}, 'SAL'), mS = m; aS = ua; else, mA = m; aA = ua; end
-        end
-        [~, ia, ib] = intersect(aA, aS);
-        if numel(ia) >= 2
-            d = mA(ia) - mS(ib);
-            fprintf('     paired ASV - SAL = %+.4f +- %.4f, p = %.3f (%d animals)\n', mean(d), local_sem(d), local_signflip(d), numel(ia));
-        end
-        if exist('fitlme', 'file') == 2
-            try
-                T.Group = categorical(T.Group, {'SAL', 'ASV'});
-                lme = fitlme(T, 'd ~ Group + (1|Animal)');
-                [b, nm, st] = fixedEffects(lme, 'DFMethod', 'satterthwaite');
-                k = strcmp(nm.Name, 'Group_ASV');
-                fprintf('     LME d ~ Group + (1|Animal): ASV - SAL = %+.4f, p = %.3f (%d sessions)\n', b(k), st.pValue(k), height(T));
-            catch err
-                fprintf('     LME not fitted (%s)\n', err.message);
-            end
-        end
-        out.(md{1}).(sprintf('tau%d', q)) = T;
+rows = {};
+for g = {'SAL', 'ASV'}
+    ses = unique({F(strcmp({F.Group}, g{1})).Session});
+    for s = 1:numel(ses)
+        a = F(strcmp({F.Session}, ses{s}) & strcmp({F.Context}, 'ConA1') & strcmp({F.Group}, g{1}));
+        b = F(strcmp({F.Session}, ses{s}) & strcmp({F.Context}, 'ConB1') & strcmp({F.Group}, g{1}));
+        if isempty(a) || isempty(b) || isempty(a(1).tsA) || isempty(b(1).tsA), continue; end
+        d = b(1).tsA(1) - a(1).tsA(1);
+        if isfinite(d), rows(end+1, :) = {g{1}, b(1).Animal, ses{s}, d}; end %#ok<AGROW>
     end
 end
+out = table();
+if isempty(rows), fprintf('  no session has both exposures in the first hour\n'); return; end
+out = cell2table(rows, 'VariableNames', {'Group','Animal','Session','d'});
+mS = []; mA = []; aS = {}; aA = {};
+for g = {'SAL', 'ASV'}
+    k = strcmp(out.Group, g{1}); [ua, ~, ai] = unique(out.Animal(k));
+    m = accumarray(ai, out.d(k), [], @mean);
+    fprintf('     %-3s B1 - A1 = %+.4f +- %.4f (animals p = %.3f, n = %d)\n', g{1}, mean(m), local_sem(m), local_signflip(m), numel(m));
+    if strcmp(g{1}, 'SAL'), mS = m; aS = ua; else, mA = m; aA = ua; end
+end
+[~, ia, ib] = intersect(aA, aS);
+if numel(ia) >= 2
+    d = mA(ia) - mS(ib);
+    fprintf('     paired ASV - SAL = %+.4f +- %.4f, p = %.3f (%d animals)\n', mean(d), local_sem(d), local_signflip(d), numel(ia));
+end
+[bb, pp] = local_lme(out.d, out.Group, out.Animal, {'SAL', 'ASV'});
+fprintf('     LME d ~ Group + (1|Animal): ASV - SAL = %+.4f, p = %.3f (%d sessions)\n', bb, pp, height(out));
 end
 
 

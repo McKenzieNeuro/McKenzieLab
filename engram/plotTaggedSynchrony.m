@@ -74,7 +74,8 @@ nT   = [U.nTagged]';
 Cnm  = arrayfun(@(r) mean(r.Cnull), U);
 Cnsd = arrayfun(@(r) std(r.Cnull),  U);
 
-if isempty(REP_IDX), [~, REP_IDX] = min(abs(z - median(z))); end
+if isempty(REP_IDX), [~, REP_IDX] = max(abs(z - median(z))); end
+REP_IDX=1;
 r = U(REP_IDX);
 [~, sessName] = fileparts(fileparts(r.file));
 fprintf('representative session %d/%d: %s (%s), k = %d, z = %+.2f\n', ...

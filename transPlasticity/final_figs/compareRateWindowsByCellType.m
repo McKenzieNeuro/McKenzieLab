@@ -75,14 +75,14 @@ refS = firstASVReference(fa, ani, cnd, dnm, inf_t, recStart, 'SAL');
 fc = getAllExtFiles(CONTROL_ROOT, 'mat', 1); fc = fc(endsWith(fc, 'spikes.cellinfo.mat'));
 fc = fc(~isfinite(cellfun(@infusionTime, fc)));
 
-S = {}; U = {}; noSS = {};
+S = {}; U = {}; US = {}; noSS = {};   % US{r} = per-unit table for TS row r (that row's state)
 for i = 1:numel(fc)
-    [s, u, hasSS] = local_window(fc{i}, @(t, dur) t >= 0 & t <= dur, MIN_EPOCH, MIN_STRAT, STATES, MIN_EPOCH_STATE, true);
+    [s, u, hasSS, uS] = local_window(fc{i}, @(t, dur) t >= 0 & t <= dur, MIN_EPOCH, MIN_STRAT, STATES, MIN_EPOCH_STATE, true);
     if ~hasSS, noSS{end+1} = fc{i}; end %#ok<AGROW>
     if isempty(s{1}), continue; end
     U{end+1,1} = u; %#ok<AGROW>
     for q = find(~cellfun(@isempty, s))
-        S(end+1,:) = [{'Control', controlAnimal(fc{i}), fc{i}, STATES{q}}, s{q}]; %#ok<AGROW>
+        S(end+1,:) = [{'Control', controlAnimal(fc{i}), fc{i}, STATES{q}}, s{q}]; US{end+1,1} = uS{q}; %#ok<AGROW>
     end
 end
 modes = {};
@@ -129,11 +129,11 @@ for i = 1:numel(fa)
     W = [W; {'BaseAll', @(t, dur) t >= 0 & t < tiB}]; %#ok<AGROW>
     if ~local_hasSS(fa{i}), noSS{end+1} = fa{i}; end %#ok<AGROW>   % per file: a short first window returns before the file is read
     for w = 1:size(W, 1)
-        [s, u] = local_window(fa{i}, W{w,2}, MIN_EPOCH, MIN_STRAT, STATES, MIN_EPOCH_STATE, false);
+        [s, u, ~, uS] = local_window(fa{i}, W{w,2}, MIN_EPOCH, MIN_STRAT, STATES, MIN_EPOCH_STATE, false);
         if isempty(s{1}), continue; end
         U{end+1,1} = u; %#ok<AGROW>
         for q = find(~cellfun(@isempty, s))
-            S(end+1,:) = [{W{w,1}, ani{i}, fa{i}, STATES{q}}, s{q}]; %#ok<AGROW>
+            S(end+1,:) = [{W{w,1}, ani{i}, fa{i}, STATES{q}}, s{q}]; US{end+1,1} = uS{q}; %#ok<AGROW>
         end
     end
 end
@@ -200,7 +200,7 @@ for mm = mets
 end
 end
 OUT = OUTS.ALL;                               % unrestricted results, as before
-save(fullfile(CACHE_ROOT, 'compareRateWindowsByCellType.mat'), 'T', 'TS', 'U', 'OUT', 'OUTS', 'STATES', ...
+save(fullfile(CACHE_ROOT, 'compareRateWindowsByCellType.mat'), 'T', 'TS', 'U', 'US', 'OUT', 'OUTS', 'STATES', ...
     'SHORT_WIN', 'LONG_AFTER', 'LATER_INFUSIONS', 'MIN_EPOCH_STATE');
 
 %% ---- figure ----------------------------------------------------------------------------------
@@ -234,14 +234,15 @@ exportgraphics(fig, fullfile(CACHE_ROOT, 'compareRateWindowsByCellType.pdf'), 'C
 
 
 %% =========================================================================
-function [S, u, hasSS] = local_window(spkFile, inWin, minEpoch, minStrat, states, minEpochState, useCM)
+function [S, u, hasSS, uS] = local_window(spkFile, inWin, minEpoch, minStrat, states, minEpochState, useCM)
 % rates of every unit inside the window defined by inWin(t, dur) (t = s from recording start), and
 % inside (window AND sleep state) for each entry of states. S{q} = one table row for state q, or {}
 % when the window (q = 'ALL': minEpoch) or the state inside it (minEpochState) is too short.
-% u = per-unit table for the unrestricted window (used by the figure).
+% u = per-unit table for the unrestricted window (used by the figure); uS{q} = the same for state q
+% (empty when S{q} is), so per-cell rates in each state reach the paper figures.
 % useCM: whole-recording window, so with no SleepState file the state rates may be taken from
 % cell_metrics.firingRate_<state>state (CellExplorer); those rows get Hours = NaN.
-S = cell(1, numel(states)); u = table(); hasSS = false;
+S = cell(1, numel(states)); u = table(); hasSS = false; uS = cell(1, numel(states));
 fld = fileparts(spkFile);
 dc = dir(fullfile(fld, '*cell_metrics.cellinfo.mat'));
 if isempty(dc), warning('rw:cm', 'no cell_metrics in %s', fld); return; end
@@ -313,7 +314,7 @@ for q = 1:numel(states)
     end
     fI = NaN; if ns(2) + ns(3) > 0, fI = ns(3) / (ns(2) + ns(3)); end
     fD = NaN; if ns(4) + ns(5) > 0, fD = ns(4) / (ns(4) + ns(5)); end
-    S{q} = [{winLen / 3600}, num2cell(rs), num2cell(ns), {fI, fD}];
+    S{q} = [{winLen / 3600}, num2cell(rs), num2cell(ns), {fI, fD}]; uS{q} = uq;
     if strcmp(states{q}, 'ALL'), u = uq; end
 end
 end

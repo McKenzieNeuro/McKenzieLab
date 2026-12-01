@@ -22,7 +22,7 @@ warning off
 f = @(b,x) b(1).*exp(-b(2).*x) + b(3);
 beta0 = [.2 .1 0];
 beta = nan(size(inst_ACG,1),3);
-for i = 1:size(inst_ACG,1)-nTr
+parfor i = 1:size(inst_ACG,1)-nTr
     X = 1:nlag;
     Y = nanmean(inst_ACG(i:i+nTr-1,:));
     

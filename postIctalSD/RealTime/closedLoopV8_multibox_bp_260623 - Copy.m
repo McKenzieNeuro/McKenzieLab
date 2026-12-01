@@ -37,8 +37,8 @@ stimParam(1).name = 'Info';
 
 stimParam(1).config(1).subject = ''; % Subject in box 1
 stimParam(1).config(2).subject = ''; % Subject in box 2
-stimParam(1).config(3).subject = ''; % Subject in box 3
-stimParam(1).config(4).subject = 'PTP 6.1'; % Subject in box 4
+stimParam(1).config(3).subject = 'PTP 8.0'; % Subject in box 3
+stimParam(1).config(4).subject = 'PTP 8.1'; % Subject in box 4
 
 activeBox = ~cellfun(@isempty,{stimParam(1).config.subject});
 
